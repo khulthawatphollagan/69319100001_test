@@ -1,0 +1,157 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Reusable Hardened Primitives ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerified() && request.auth.token.email == 'khulthawat.phollagan@intrachai.ac.th';
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'role', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'role', 'createdAt']) &&
+        isValidId(data.uid) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+        data.role is string && data.role in ['owner', 'admin'] &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidProduct(data) {
+      return data.keys().hasAll(['ownerId', 'barcode', 'name', 'category', 'price', 'stock', 'minStock', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'barcode', 'name', 'category', 'price', 'stock', 'minStock', 'createdAt', 'updatedAt']) &&
+        isValidId(data.ownerId) &&
+        data.barcode is string && data.barcode.size() >= 1 && data.barcode.size() <= 64 && data.barcode.matches('^[a-zA-Z0-9_\\-\\.]+$') &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 160 &&
+        data.category is string && data.category.size() <= 80 &&
+        (data.price is int || data.price is float) && data.price >= 0 && data.price <= 10000000 &&
+        data.stock is int && data.stock >= 0 && data.stock <= 10000000 &&
+        data.minStock is int && data.minStock >= 0 && data.minStock <= 10000000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTransaction(data) {
+      return data.keys().hasAll(['ownerId', 'productId', 'barcode', 'productName', 'type', 'quantity', 'staff', 'note', 'timestamp']) &&
+        data.keys().hasOnly(['ownerId', 'productId', 'barcode', 'productName', 'type', 'quantity', 'staff', 'note', 'timestamp']) &&
+        isValidId(data.ownerId) &&
+        isValidId(data.productId) &&
+        data.barcode is string && data.barcode.size() >= 1 && data.barcode.size() <= 64 && data.barcode.matches('^[a-zA-Z0-9_\\-\\.]+$') &&
+        data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 160 &&
+        data.type is string && data.type in ['IN', 'OUT'] &&
+        data.quantity is int && data.quantity >= 1 && data.quantity <= 1000000 &&
+        data.staff is string && data.staff.size() >= 1 && data.staff.size() <= 80 &&
+        data.note is string && data.note.size() <= 240 &&
+        data.timestamp is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // 1. User Profiles (PII-isolated, owner-only)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if false;
+      allow create: if isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUser(incoming()) &&
+        incoming().uid == userId &&
+        incoming().role == 'owner' &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(userId) &&
+        isValidUser(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          isAdmin() ||
+          (
+            isOwner(userId) &&
+            incoming().role == existing().role &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName'])
+          )
+        );
+      allow delete: if false;
+    }
+
+    // 2. Retail Inventory Products
+    match /products/{productId} {
+      allow get: if isVerified() &&
+        isValidId(productId) &&
+        (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerified() &&
+        (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerified() &&
+        isValidId(productId) &&
+        isValidProduct(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() &&
+        isValidId(productId) &&
+        isValidProduct(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid &&
+            (
+              incoming().diff(existing()).affectedKeys().hasOnly(['barcode', 'name', 'category', 'price', 'minStock', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['stock', 'updatedAt'])
+            )
+          )
+        );
+      allow delete: if isVerified() &&
+        isValidId(productId) &&
+        (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // 3. Stock Movement Transactions (Immutable, Atomic with Product Update)
+    match /transactions/{transactionId} {
+      allow get: if isVerified() &&
+        isValidId(transactionId) &&
+        (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerified() &&
+        (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerified() &&
+        isValidId(transactionId) &&
+        isValidTransaction(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().timestamp == request.time &&
+        exists(/databases/$(database)/documents/products/$(incoming().productId)) &&
+        get(/databases/$(database)/documents/products/$(incoming().productId)).data.ownerId == request.auth.uid &&
+        getAfter(/databases/$(database)/documents/products/$(incoming().productId)).data.updatedAt == request.time;
+      allow update: if false;
+      allow delete: if false;
+    }
+  }
+}

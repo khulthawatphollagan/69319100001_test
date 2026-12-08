@@ -1,0 +1,184 @@
+{
+  "entities": {
+    "User": {
+      "title": "User Profile",
+      "description": "Authenticated store operator profile",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Display name of the store operator"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["owner", "admin"],
+          "description": "User role"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Account creation timestamp"
+        }
+      },
+      "required": ["uid", "displayName", "role", "createdAt"]
+    },
+    "Product": {
+      "title": "Retail Product",
+      "description": "Product SKU tracked in the retail store inventory",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the store owner"
+        },
+        "barcode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-\\.]+$",
+          "description": "Product barcode or SKU code"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "description": "Product display name"
+        },
+        "category": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Product category"
+        },
+        "price": {
+          "type": "number",
+          "description": "Selling price in THB"
+        },
+        "stock": {
+          "type": "number",
+          "description": "Current stock quantity in units"
+        },
+        "minStock": {
+          "type": "number",
+          "description": "Low-stock alert threshold"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Product creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update timestamp"
+        }
+      },
+      "required": [
+        "ownerId",
+        "barcode",
+        "name",
+        "category",
+        "price",
+        "stock",
+        "minStock",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StockTransaction": {
+      "title": "Stock Transaction",
+      "description": "Immutable stock movement audit log (IN or OUT)",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the store owner"
+        },
+        "productId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Referenced product document ID"
+        },
+        "barcode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-\\.]+$",
+          "description": "Snapshot of product barcode at transaction time"
+        },
+        "productName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "description": "Snapshot of product name at transaction time"
+        },
+        "type": {
+          "type": "string",
+          "enum": ["IN", "OUT"],
+          "description": "Movement direction"
+        },
+        "quantity": {
+          "type": "number",
+          "description": "Positive integer quantity moved"
+        },
+        "staff": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Staff member recording the movement"
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 240,
+          "description": "Optional note or supplier/checkout reference"
+        },
+        "timestamp": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of transaction"
+        }
+      },
+      "required": [
+        "ownerId",
+        "productId",
+        "barcode",
+        "productName",
+        "type",
+        "quantity",
+        "staff",
+        "note",
+        "timestamp"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Owner-only user profile documents"
+    },
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Retail inventory products scoped by ownerId"
+    },
+    "/transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/StockTransaction" },
+      "description": "Immutable stock movement audit log scoped by ownerId"
+    }
+  }
+}
